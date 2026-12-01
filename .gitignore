@@ -1,0 +1,15 @@
+# 运行数据与登录态
+data/
+*.tgz
+
+# 环境变量 / 密钥
+.env.llm
+.env
+
+# Python 缓存
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 运行日志
+*.log
