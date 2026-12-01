@@ -1,0 +1,108 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>微信 AI 分身 · 连接部署指南</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap">
+<style>
+:root{--bg:#0f1115;--card:#171a21;--line:#2c313c;--txt:#f2f4f8;--sub:#9aa3b2;--blue:#4f8cff;--green:#34d399;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Noto Sans SC",-apple-system,"PingFang SC",system-ui,sans-serif;background:var(--bg);color:var(--txt);line-height:1.75}
+.wrap{max-width:860px;margin:0 auto;padding:32px 20px 60px}
+h1{font-size:26px;margin-bottom:14px}
+h2{font-size:18px;margin:28px 0 10px;color:var(--blue)}
+p,li{color:var(--sub);font-size:15px}
+li{margin:6px 0}
+ul,ol{padding-left:22px}
+code{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:13px;color:#e6edf7}
+pre{background:#0b0d11;border:1px solid var(--line);border-radius:12px;padding:14px 16px;overflow:auto;margin:10px 0}
+pre code{background:none;border:0;padding:0;font-size:13px;line-height:1.7}
+blockquote{border-left:3px solid var(--green);background:var(--card);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;color:var(--sub);font-size:14px}
+strong{color:var(--txt)}
+a{color:var(--blue)}
+table{width:100%;border-collapse:collapse;margin:10px 0}
+th,td{border:1px solid var(--line);padding:8px 10px;font-size:13px;color:var(--sub)}
+th{color:var(--txt);background:var(--card)}
+</style></head><body><div class="wrap">
+<h1>微信 AI 分身 · 连接部署指南（给接手助手）</h1>
+<blockquote>
+<p>目标：在一台常驻 Linux 主机上把开源微信桥跑起来，让 AI 分身能在微信收发消息。本指南是落地操作手册，命令已按仓库实际流程核对。</p>
+</blockquote>
+<h2>0. 前置条件</h2>
+<ul>
+<li>一台长期在线的 Linux 主机（Ubuntu 22.04 / Debian 12 均可），有 root 或 sudo；</li>
+<li>Python 3.10+、git、curl；能访问 <code>ilinkai.weixin.qq.com</code> 和所用大模型 API；</li>
+<li>一个 OpenAI 兼容的大模型 Key（本项目用硅基流动，模型 <code>Qwen/Qwen2.5-7B-Instruct</code>，免费档）。</li>
+</ul>
+<h2>1. 拉代码 + 装依赖</h2>
+<pre><code>git clone https://github.com/gfydfhcf/wechat-ilink-muse-bridge.git
+cd wechat-ilink-muse-bridge
+pip install -r requirements.txt   # 依赖：cryptography 等</code></pre>
+<h2>2. 登录微信（二选一）</h2>
+<h3>路径 A：用本地备份恢复登录态（推荐，免重新扫码）</h3>
+<p>把交接备份包 <code>bridge-backup-20261201.tgz</code> 上传到主机，解压覆盖到仓库目录：</p>
+<pre><code>tar xzf bridge-backup-20261201.tgz -C ./
+# 恢复后应有：data/session.json（登录态）、data/owner.json（主人白名单）、
+#             data/llm_history.json、.env.llm（模型配置）</code></pre>
+<blockquote>
+<p>注意：<code>session.json</code> 里的 <code>bot_token</code> 可能已过期。若启动后日志报 <code>TOKEN EXPIRED</code> 或 <code>expired</code>，转路径 B 重新扫码。</p>
+</blockquote>
+<h3>路径 B：全新扫码登录</h3>
+<pre><code>python3 ilink.py qrcode                 # 生成二维码（输出二维码 ID / 图片路径）
+python3 ilink.py login <qrcode-id>      # 等待微信扫码确认，成功输出 LOGIN_OK，登录态存 data/session.json</code></pre>
+<ul>
+<li>二维码有时效，过期会自动刷新；若提示 <code>need_verify_code</code>，按提示在微信里完成验证并回填验证码。</li>
+<li>登录成功后再绑定主人（必需）：</li>
+</ul>
+<pre><code>python3 ilink.py bind                   # 开启 10 分钟绑定窗口
+# 然后用要当主人的微信，给机器人发任意一条消息；
+# 第一个发信的账号即成为 Owner，绑定成功会收到欢迎消息；超时 BIND_TIMEOUT 就重跑本命令。</code></pre>
+<h2>3. 配置大模型</h2>
+<p>配置写在 <code>.env.llm</code>（或直接用环境变量）：</p>
+<pre><code>export LLM_API_KEY="sk-..."
+export LLM_BASE_URL="https://api.siliconflow.cn/v1"
+export LLM_MODEL="Qwen/Qwen2.5-7B-Instruct"
+export LLM_SYSTEM_PROMPT="你是一个微信聊天助手，回复简短、口语化，用中文，像朋友发消息一样自然分段。"
+export MERGE_WINDOW=1</code></pre>
+<ul>
+<li><code>MERGE_WINDOW</code>：连发合并的空闲窗口（秒），1 表示收到新消息即尽快回复；</li>
+<li>模型只用免费档；换模型改 <code>LLM_MODEL</code> 后需重启守护进程生效。</li>
+</ul>
+<h2>4. 启动守护进程</h2>
+<p>先验证 echo 模式通不通（收到什么回什么）：</p>
+<pre><code>python3 daemon.py --echo</code></pre>
+<p>确认收发正常后，切 LLM 模式：</p>
+<pre><code>set -a; source .env.llm; set +a
+nohup python3 daemon.py --llm > data/daemon.log 2>&1 &</code></pre>
+<p>常驻建议用 <code>setsid</code> 脱离会话，避免 SSH 断开后进程被杀：</p>
+<pre><code>setsid bash -c 'set -a; source .env.llm; set +a; python3 daemon.py --llm > data/daemon.log 2>&1' < /dev/null &</code></pre>
+<h2>5. 验证与排查</h2>
+<ul>
+<li>给机器人发条微信，看 <code>data/daemon.log</code> 是否打印收到消息、<code>data/send_audit.jsonl</code> 里结果为 <code>ok</code>；</li>
+<li>状态关键字：<code>LOGIN_OK</code> 登录成功；<code>TOKEN EXPIRED</code> 需重新扫码；<code>BIND_TIMEOUT</code> 需重跑 <code>bind</code>；</li>
+<li>进程不在了就重跑第 4 步；长期主机可用 systemd 做开机自启（临时容器无 systemd，做不了）。</li>
+</ul>
+<h2>6. 配套图形后台（可选）</h2>
+<p>仓库内 <code>admin_panel.py</code>（标准库 <code>http.server</code>，免依赖）：展示进程状态、主人、模型、收发记录、对话历史、日志，可改模型/提示词并重启桥。部署到主机后：</p>
+<pre><code>python3 admin_panel.py        # 默认监听 127.0.0.1:8088</code></pre>
+<p>外网访问需在主机防火墙放行对应端口；后台页面已配每小时自动刷新。</p>
+<h2>7. 关键文件位置</h2>
+<table>
+<thead>
+<tr><th>文件</th><th>作用</th></tr>
+</thead>
+<tbody>
+<tr><td><code>data/session.json</code></td><td>微信登录态（bot_token、baseurl、cursor）</td></tr>
+<tr><td><code>data/owner.json</code></td><td>主人白名单，仅此账号可触发回复</td></tr>
+<tr><td><code>data/llm_history.json</code></td><td>每用户最近对话上下文</td></tr>
+<tr><td><code>data/send_audit.jsonl</code></td><td>收发审计记录（时间/方向/结果/耗时）</td></tr>
+<tr><td><code>.env.llm</code></td><td>模型 Key、Base URL、模型名、提示词、合并窗口</td></tr>
+<tr><td><code>data/daemon.log</code></td><td>守护进程运行日志</td></tr>
+</tbody>
+</table>
+<h2>8. 已确认的边界 / 勿做</h2>
+<ul>
+<li>只用免费模型；付费新款模型、识图、联网新闻、抖音站内检索均已搁置；</li>
+<li>临时容器无持久盘、无 systemd，不能长期挂服务；落地必须用常驻主机；</li>
+<li>纯静态网页读不到机器人本地实时状态，状态面板需主机后端接口。</li>
+</ul>
+
+</div></body></html>
